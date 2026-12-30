@@ -520,12 +520,15 @@ class IntacctSink(HotglueSink):
                 }
             }
 
-    def post_attachments(self, attachments, record_id, vendor_id=None):
+    def post_attachments(self, attachments, record_id, id_suffix=None, supdoc_id=None):
+        """supdoc_id: supdoc already linked to the record, by default a new id is built from
+        record_id and id_suffix."""
         record_id = str(record_id).strip()
-        supdoc_id = re.sub(r"\s+", "", str(record_id).replace("-", ""))
-        if vendor_id:
-            supdoc_id = f"{supdoc_id}-{vendor_id}"
-        supdoc_id = supdoc_id[-20:]  # supdocid only allows 20 chars
+        if not supdoc_id:
+            supdoc_id = re.sub(r"\s+", "", str(record_id).replace("-", ""))
+            if id_suffix:
+                supdoc_id = f"{supdoc_id}-{id_suffix}"
+            supdoc_id = supdoc_id[-20:]  # supdocid only allows 20 chars, the suffix is kept
         self.logger.info(f"Transforming record_id: {record_id} into supdoc_id: {supdoc_id}")
         # 1. check if supdoc exists and get existing attachments
         try:
