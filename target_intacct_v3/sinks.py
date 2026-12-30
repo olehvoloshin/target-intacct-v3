@@ -723,11 +723,14 @@ class PurchaseInvoices(IntacctSink):
     """IntacctV3 target sink class."""
 
     name = "PurchaseInvoices"
+    # upsert_bill needs the source invoice id
+    allows_externalid = ["PurchaseInvoices"]
 
     def preprocess_record(self, record: dict, context: dict) -> dict:
         if record.get("entityError"):
             return {"error": record["entityError"]}
         bill_state = None
+        bill_supdoc_id = None
         try:
             # Map bill
             payload = {
@@ -797,7 +800,7 @@ class PurchaseInvoices(IntacctSink):
                 # check if bill exists matching RECORDID and VENDORID
                 existing_bill = self.get_records(
                     "APBILL",
-                    fields=["RECORDNO", "STATE"],
+                    fields=["RECORDNO", "STATE", "SUPDOCID"],
                     filter={
                         "filter": {
                             "and": {
@@ -818,10 +821,11 @@ class PurchaseInvoices(IntacctSink):
                 if existing_bill:
                     payload["RECORDNO"] = existing_bill[0].get("RECORDNO")
                     bill_state = existing_bill[0].get("STATE")
+                    bill_supdoc_id = existing_bill[0].get("SUPDOCID")
             else:
                 existing_bill = self.get_records(
                     "APBILL",
-                    fields=["RECORDNO", "STATE"],
+                    fields=["RECORDNO", "STATE", "SUPDOCID"],
                     filter={
                         "filter": {
                             "equalto": {"field": "RECORDNO", "value": payload.get("RECORDNO")}
@@ -834,6 +838,7 @@ class PurchaseInvoices(IntacctSink):
                         "error": f"ERROR: Purchase invoice with RECORDNO '{payload.get('RECORDNO')}' does not exist."
                     }
                 bill_state = existing_bill[0].get("STATE")
+                bill_supdoc_id = existing_bill[0].get("SUPDOCID")
 
             # include locationid at header level
             address = parse_objs(record.get("addresses", "[]"))
@@ -973,6 +978,7 @@ class PurchaseInvoices(IntacctSink):
                 "payload": {"APBILL": payload},
                 "attachments": record.get("attachments"),
                 "entity_id": record.get("entityId"),
+                "supdoc_id": bill_supdoc_id,
             }
         except Exception as e:
             return {"error": e.__repr__()}
@@ -1004,7 +1010,14 @@ class PurchaseInvoices(IntacctSink):
             if not record_id:
                 self.logger.error("No RECORDID found in the payload. Skipping sending attachments as no pk was found to create the folder and/or supdoc.")
             try:
-                supdoc_id = self.post_attachments(attachments, record_id, payload["APBILL"].get("VENDORID"))
+                # number + vendor repeats when an invoice is cancelled and created again, and a supdocid
+                # is unique across all entities, while a supdoc of another entity isn't visible
+                supdoc_id = self.post_attachments(
+                    attachments,
+                    record_id,
+                    record.get("externalId") or payload["APBILL"].get("VENDORID"),
+                    supdoc_id=record.get("supdoc_id"),
+                )
                 if supdoc_id:
                     payload["APBILL"]["SUPDOCID"] = supdoc_id
             except Exception as e:
